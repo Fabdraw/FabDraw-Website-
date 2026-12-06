@@ -71,6 +71,8 @@ textarea{min-height:360px;line-height:1.5;resize:vertical}
 .board{list-style:none;margin:0;padding:0;display:grid;gap:8px}
 .board li{display:flex;align-items:center;gap:12px;background:#0a1338;border-radius:14px;padding:10px 16px;font-weight:600}
 .board .n{width:30px;color:var(--soft);font-family:"Secular One",sans-serif}.board .s{margin-inline-start:auto;font-family:"Secular One",sans-serif;color:var(--gold2);font-size:20px}
+.board.many{max-height:520px;overflow:auto;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}.board.many li{padding:7px 10px;font-size:15px}.board.many .s{font-size:17px}.board.many .n{width:24px}
+.board li.me{outline:2px solid var(--gold);background:#2a2a50}.board li.gap{background:none;justify-content:center;color:var(--soft);padding:0}
 .board .g{font-size:14px;color:var(--gold);font-weight:600}
 .podium{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;align-items:end;margin:20px 0}
 .pod{text-align:center;border-radius:18px 18px 6px 6px;padding:14px 8px;background:linear-gradient(180deg,#f5c54233,#f5c5420a);border:2px solid var(--gold)}
@@ -353,7 +355,7 @@ function hostTick(){
   const tl = $('#tleft'); if (tl && r !== null) tl.textContent = Math.ceil(r / 1000) + 's';
   if (r === 0) reveal();
 }
-function ranking(){ return Object.entries(H.players).map(([cid, p]) => ({ cid, name: p.name, score: p.score, online: p.online })).sort((a, b) => b.score - a.score || a.name.localeCompare(b.name)); }
+function ranking(){ const l = Object.entries(H.players).map(([cid, p]) => ({ cid, name: p.name, score: p.score, online: p.online })).sort((a, b) => b.score - a.score || a.name.localeCompare(b.name)); l.forEach((r, i) => r.place = i && r.score === l[i - 1].score ? l[i - 1].place : i + 1); return l; }
 function results(){
   const q = curQ(); if (!q) return null;
   const counts = q.answers.map(() => 0), names = q.answers.map(() => []);
@@ -369,14 +371,14 @@ function pubState(){
   if (q && (H.phase === 'question' || H.phase === 'reveal')) { s.q = { text: q.text, answers: q.answers, family: q.correct < 0 }; s.voted = Object.keys(H.votes).length; }
   if (H.phase === 'question') { s.endsIn = remaining(); s.seconds = H.seconds; }
   if (H.phase === 'reveal') s.res = results();
-  if (H.phase === 'reveal' || H.phase === 'final') s.board = ranking().slice(0, 10).map(r => ({ name: r.name, score: r.score }));
+  if (H.phase === 'reveal' || H.phase === 'final') s.board = ranking().map(r => ({ name: r.name, score: r.score, place: r.place }));
   return s;
 }
 function litCount(){ const t = qs().length || 1; if (H.phase === 'final') return 8; if (H.qi < 0) return 0; return Math.min(8, Math.ceil(8 * (H.qi + (H.phase === 'reveal' ? 1 : .5)) / t)); }
 function sendState(c){
   const cid = conns.get(c); if (!cid || !c.open) return;
-  const p = H.players[cid]; const rk = ranking().findIndex(r => r.cid === cid) + 1;
-  try { c.send({ t: 'state', s: pubState(), me: { name: p?.name, score: p?.score || 0, vote: H.votes[cid]?.i ?? null, gained: H.gained[cid] ?? null, rank: rk, of: Object.keys(H.players).length } }); } catch {}
+  const p = H.players[cid]; const all = ranking(), idx = all.findIndex(r => r.cid === cid), rk = all[idx]?.place || 0;
+  try { c.send({ t: 'state', s: pubState(), me: { name: p?.name, score: p?.score || 0, vote: H.votes[cid]?.i ?? null, gained: H.gained[cid] ?? null, rank: rk, idx, of: Object.keys(H.players).length } }); } catch {}
 }
 function broadcast(){ conns.forEach((_, c) => sendState(c)); }
 
@@ -440,19 +442,19 @@ function renderHost(){
       <div class="row" style="margin-top:14px;justify-content:flex-end"><button class="ghost small" id="skipBtn">Skip question</button><button class="ghost small" id="lobbyBtn">Back to lobby</button></div></section>`;
   } else if (H.phase === 'reveal' && q) {
     const res = results(), tot = Math.max(1, res.counts.reduce((a, b) => a + b, 0));
-    const board = ranking().slice(0, 8);
+    const board = ranking();
     h = `<div class="lobby"><section class="card">
       <div class="qhead"><div class="row">${menorah(litCount(), true)}<div class="muted">Question ${H.qi + 1} of ${list.length}${res.family ? ' · <span class="tag fam">Family vote — most popular answer wins</span>' : ''}</div></div></div>
       <div class="qtext" dir="auto">${esc(q.text)}</div>
       <div class="answers" style="grid-template-columns:minmax(0,1fr)">${q.answers.map((a, i) => `<div class="ans ${res.win.includes(i) ? 'right' : 'dim'}" style="--c:var(--a${i})"><i class="bar" style="width:${res.counts[i] / tot * 100}%"></i><span class="let">${res.win.includes(i) ? '★' : LET[i]}</span><span class="txt"><span dir="auto">${esc(a)}</span><span class="who">${esc(res.names[i].join(', ') || '—')}</span></span><span class="cnt">${res.counts[i]}</span></div>`).join('')}</div>
     </section>
-    <section class="card"><h2>Scores</h2><ol class="board" style="margin-top:14px">${board.map((r, i) => `<li><span class="n">${i + 1}</span><span>${esc(r.name)}</span>${H.gained[r.cid] ? `<span class="g">+${H.gained[r.cid]}</span>` : ''}<span class="s">${r.score}</span></li>`).join('') || '<li class="muted">No players</li>'}</ol>
+    <section class="card"><h2>Scores <span class="muted" style="font-size:18px">${board.length} players</span></h2><ol class="board${board.length > 8 ? ' many' : ''}" style="margin-top:14px">${board.map((r, i) => `<li><span class="n">${r.place}</span><span>${esc(r.name)}</span>${H.gained[r.cid] ? `<span class="g">+${H.gained[r.cid]}</span>` : ''}<span class="s">${r.score}</span></li>`).join('') || '<li class="muted">No players</li>'}</ol>
       <div class="row" style="margin-top:18px">${H.qi + 1 < list.length ? '<button class="gold" id="nextBtn">Next question →</button>' : '<button class="gold" id="finBtn">Final results ★</button>'}</div></section></div>`;
   } else if (H.phase === 'final') {
     const rk = ranking(), p = [rk[1], rk[0], rk[2]];
     h = `<section class="card center">${menorah(8)}<h1 style="margin-top:10px">Chag Hanukkah Sameach!</h1>
-      <div class="podium">${p.map((r, i) => r ? `<div class="pod p${[2, 1, 3][i]}"><div class="md">${[2, 1, 3][i]}</div><div class="nm">${esc(r.name)}</div><div class="pt">${r.score}</div></div>` : '<div></div>').join('')}</div>
-      <ol class="board" style="text-align:start;max-width:560px;margin:0 auto">${rk.slice(3).map((r, i) => `<li><span class="n">${i + 4}</span><span>${esc(r.name)}</span><span class="s">${r.score}</span></li>`).join('')}</ol>
+      <div class="podium">${p.map((r, i) => r ? `<div class="pod p${[2, 1, 3][i]}"><div class="md">${r.place}</div><div class="nm">${esc(r.name)}</div><div class="pt">${r.score}</div></div>` : '<div></div>').join('')}</div>
+      <ol class="board" style="text-align:start;max-width:560px;margin:0 auto">${rk.slice(3).map((r, i) => `<li><span class="n">${r.place}</span><span>${esc(r.name)}</span><span class="s">${r.score}</span></li>`).join('')}</ol>
       <div class="row" style="justify-content:center;margin-top:20px"><button class="gold" id="againBtn">Play again (same players)</button><button id="editBtn2">✎ Edit questions</button></div></section>`;
   } else { H.phase = 'lobby'; return renderHost(); }
   app.innerHTML = h;
@@ -553,10 +555,11 @@ function renderPlayer(note){
       <p class="center muted" style="margin:0">You're <b style="color:var(--ink)">#${me.rank}</b> of ${me.of} with ${me.score} points</p>
       <div class="qtext" dir="auto" style="font-size:22px;margin:16px 0 10px">${esc(s.q.text)}</div>
       <div class="pans" style="margin-top:0">${s.q.answers.map((a, i) => `<div class="ans ${r.win.includes(i) ? 'right' : 'dim'}${me.vote === i ? ' mine' : ''}" style="--c:var(--a${i});min-height:60px;font-size:18px"><i class="bar" style="width:${r.counts[i] / tot * 100}%"></i><span class="let">${r.win.includes(i) ? '★' : LET[i]}</span><span class="txt"><span dir="auto">${esc(a)}</span><span class="who">${esc(r.names[i].join(', ') || '—')}</span></span><span class="cnt">${r.counts[i]}</span></div>`).join('')}</div>
+      <h3 style="margin:18px 0 10px">Scores</h3><ol class="board">${boardRows(s.board, me, 5)}</ol>
       <p class="center help" style="margin-top:12px">Next question is coming from the host…</p></section>`;
   } else if (s.phase === 'final') {
     h = `<section class="card center">${menorah(8)}<h2 style="margin-top:10px">Chag Hanukkah Sameach!</h2><div class="result" style="color:var(--gold)">#${me.rank} · ${me.score} pts</div>
-      <ol class="board" style="text-align:start;margin-top:14px">${(s.board || []).map((r, i) => `<li><span class="n">${i + 1}</span><span>${esc(r.name)}</span><span class="s">${r.score}</span></li>`).join('')}</ol></section>`;
+      <ol class="board" style="text-align:start;margin-top:14px">${boardRows(s.board, me)}</ol></section>`;
   } else h = `<section class="card center"><p class="muted">Waiting…</p></section>`;
   app.innerHTML = `<div class="phone">${h}</div>`;
   app.querySelectorAll('[data-v]').forEach(b => b.onclick = () => {
@@ -564,6 +567,13 @@ function renderPlayer(note){
     P.conn.send({ t: 'vote', cid: P.cid, qi: P.s.qi, i }); P.me.vote = i; Music.chime('vote'); renderPlayer();
   });
   playerTick();
+}
+function boardRows(board, me, top = 10){
+  const b = board || []; const mine = me.idx ?? -1;
+  const row = (r, isMe) => `<li${isMe ? ' class="me"' : ''}><span class="n">${r.place}</span><span>${esc(r.name)}${isMe ? ' (you)' : ''}</span><span class="s">${r.score}</span></li>`;
+  let h = b.slice(0, top).map((r, i) => row(r, i === mine)).join('');
+  if (mine >= top) h += `<li class="gap" aria-hidden="true">⋯</li>` + row(b[mine], true);
+  return h;
 }
 function playerTick(){ const b = $('#ptbar'); if (b && P.s && P.s.phase === 'question' && P.s.seconds) b.style.width = Math.max(0, (P.endsAt - Date.now()) / (P.s.seconds * 1000) * 100) + '%'; }
 setInterval(playerTick, 250);
