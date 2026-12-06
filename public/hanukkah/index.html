@@ -135,6 +135,7 @@ const peerOpts = () => {
   return o;
 };
 const PREFIX = 'hanukkah-family-quiz-';
+const MAX_PLAYERS = 10;
 const rid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
 let toastT;
 function toast(msg){ const t = $('#toast'); t.textContent = msg; t.classList.remove('hidden'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.add('hidden'), 2600); }
@@ -280,7 +281,7 @@ function showHome(){
   app.innerHTML = `<div class="card center">
     ${menorah(8)}
     <h1 style="margin-top:12px">Light up Hanukkah with a family quiz</h1>
-    <p class="muted" style="max-width:640px;margin:10px auto 0">Write your own questions, then everyone joins on their phone with a link or QR code — no sign-up. Vote, see what the whole family picked, and watch the menorah light up.</p>
+    <p class="muted" style="max-width:640px;margin:10px auto 0">Write your own questions, then up to 10 people join on their phones with a link or QR code — no sign-up. Vote, see what the whole family picked, and watch the menorah light up.</p>
     <div class="home">
       <div><button class="gold big" id="hostBtn">I'm hosting — start a game</button>
       ${saved && saved.code ? `<p style="margin:10px 0 0"><button class="ghost small" id="resumeBtn">Resume game ${esc(saved.code)}</button></p>` : ''}</div>
@@ -334,6 +335,7 @@ function onHostMsg(c, m){
   if (m.t === 'hello') {
     const name = String(m.name || '').trim().slice(0, 24) || 'Guest';
     if (H.kicked && H.kicked.includes(cid)) { c.send({ t: 'kicked' }); return; }
+    if (!H.players[cid] && Object.keys(H.players).length >= MAX_PLAYERS) { try { c.send({ t: 'full', max: MAX_PLAYERS }); } catch {} toast(name.slice(0, 24) + ' tried to join, but the game is full'); return; }
     conns.set(c, cid);
     const isNew = !H.players[cid];
     H.players[cid] = Object.assign(H.players[cid] || { score: 0, joined: Date.now() }, { name, online: true });
@@ -421,7 +423,8 @@ function renderHost(){
           <div class="link" id="joinLink">${esc(url)}</div>
           <div class="row" style="margin-top:10px"><button class="small" id="copyBtn">Copy link to send</button></div></div></div>
       </section>
-      <section class="card"><h2>Who's here <span class="stat" id="pcount">${Object.values(H.players).filter(p => p.online).length}</span></h2>
+      <section class="card"><h2>Who's here <span class="stat" id="pcount">${Object.values(H.players).filter(p => p.online).length}</span><span class="muted" style="font-size:20px"> of ${MAX_PLAYERS} max</span></h2>
+        ${Object.keys(H.players).length >= MAX_PLAYERS ? `<p class="err" style="margin:8px 0 0">The game is full (${MAX_PLAYERS} players). Tap ✕ on someone who left to make room.</p>` : ''}
         ${chipsHtml(true)}
         <hr style="border:0;border-top:1px solid var(--line);margin:22px 0">
         <p style="margin:0 0 12px"><b>${list.length}</b> questions ready · ${H.seconds ? H.seconds + ' seconds each' : 'no timer'}</p>
@@ -528,6 +531,7 @@ let retryT;
 function scheduleRetry(){ if (P.kicked) return; clearTimeout(retryT); P.retry++; retryT = setTimeout(() => { if (P.peer && P.peer.destroyed) P.peer = null; connectPlayer(); }, Math.min(8000, 1500 * P.retry)); }
 function onPlayerMsg(m){
   if (!m || typeof m !== 'object') return;
+  if (m.t === 'full') { P.kicked = true; try { P.conn.close(); } catch {} setStatus(false, 'Game full'); app.innerHTML = `<div class="phone"><section class="card center">${menorah(8)}<h2 style="margin-top:10px">This game is full</h2><p class="muted">It already has ${Number(m.max) || 10} players. Ask the host to make room for you, then tap below.</p><button class="gold big" id="retryFull">Try again</button></section></div>`; $('#retryFull').onclick = () => { P.kicked = false; P.retry = 0; connectPlayer(); renderPlayer(); }; return; }
   if (m.t === 'kicked') { P.kicked = true; try { P.conn.close(); } catch {} setStatus(false, 'Removed'); app.innerHTML = '<div class="phone"><section class="card center"><h2>The host removed you from this game</h2><p class="muted">Ask them to let you back in, then reload this page.</p></section></div>'; return; }
   if (m.t !== 'state' || !m.s) return;
   P.s = m.s; P.me = m.me || {};
